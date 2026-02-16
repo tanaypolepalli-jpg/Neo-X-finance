@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF‑8">
+<meta name="viewport" content="width=device‑width, initial‑scale=1.0">
+<title>NeoTrade X</title>
+<script src="https://cdn.plot.ly/plotly‑latest.min.js"></script>
+<style>
+  body { margin:0; background:#0e1117; color:#00ff88; font‑family:'Segoe UI'; }
+  header { padding:10px; text-align:center; font-size:24px; font‑weight:bold; }
+  #markets { display:flex; justify-content:space-around; padding:8px; }
+  .metric { text-align:center; border:1px solid #00ff88; border-radius:6px; padding:8px; width:90px;}
+  input, button, select { padding:6px; border-radius:6px; border:none; margin:2px;}
+  button { background:#00ff88; color:black; font-weight:bold; cursor:pointer;}
+  button:hover{background:#00cc6a;}
+  #chart{width:95%;height:480px;margin:auto;}
+  #portfolio{width:95%;margin:auto;margin-top:14px;border-top:1px solid #00ff88;padding-top:10px;}
+  #aiBubble{position:fixed;bottom:18px;right:18px;width:300px;background:#161b22;border-radius:12px; padding:10px;box-shadow:0 0 18px rgba(0,255,136,0.3);}
+  #bgSelector{position:fixed;top:18px;right:18px;background:#161b22;color:#00ff88;padding:10px;border-radius:10px;box-shadow:0 0 15px rgba(0,255,136,0.3);}
+</style>
+</head>
+<body>
+
+<header>NeoTrade X</header>
+
+<div id="markets">
+  <div class="metric" id="SP500">S&P 500<br>--</div>
+  <div class="metric" id="NASDAQ">NASDAQ<br>--</div>
+  <div class="metric" id="DOW">DOW<br>--</div>
+  <div class="metric" id="BTC">BTC<br>--</div>
+  <div class="metric" id="ETH">ETH<br>--</div>
+</div>
+
+<div style="text-align:center;margin-bottom:8px;">
+  12D API Key: <input type="afb5f036408b4a0384d781bc19adeb89" id="twKey" placeholder="Your 12D key">
+  Symbol: <input type="text" id="symbol" value="AAPL">
+  <button onclick="loadStock()">Load</button>
+  Shares: <input type="number" id="shares" value="1" min="1">
+  <button onclick="buyStock()">Buy</button>
+  <button onclick="sellStock()">Sell</button>
+</div>
+
+<div id="chart"></div>
+
+<div id="portfolio">
+  <h3>Portfolio ‑ Cash: $<span id="cash">10000</span> | Total Value: $<span id="totalValue">10000</span></h3>
+  <div id="portfolioList"></div>
+</div>
+
+<div id="aiBubble">
+  <div style="font-weight:bold;margin-bottom:6px;">AI Trade Assistant</div>
+  <input type="password" id="openaiKey" placeholder="OpenAI Key" style="width:180px;"><br>
+  <input type="text" id="aiInput" placeholder="Ask about markets..." style="width:100%;margin-top:4px;">
+  <button onclick="askAI()">Send</button>
+  <div id="aiResponse" style="margin-top:6px;"></div>
+</div>
+
+<div id="bgSelector">
+  Background:
+  <select id="bgSelect" onchange="changeBackground()">
+    <option value="#0e1117">Dark</option>
+    <option value="#110011">Purple</option>
+    <option value="#001122">Blue</option>
+    <option value="#001111">Teal</option>
+    <option value="#111100">Green</option>
+  </select>
+</div>
+
+<script>
+// -------------------------
+// Portfolio
+let cash = 10000;
+let portfolio = {};
+
+function updatePortfolio() {
+  let total = cash;
+  let html = "";
+  for (let sym in portfolio) {
+    html += `${sym}: ${portfolio[sym].shares} @ $${portfolio[sym].price.toFixed(2)} = $${(portfolio[sym].shares * portfolio[sym].price).toFixed(2)}<br>`;
+    total += portfolio[sym].shares * portfolio[sym].price;
+  }
+  document.getElementById("portfolioList").innerHTML = html;
+  document.getElementById("cash").innerText = cash.toFixed(2);
+  document.getElementById("totalValue").innerText = total.toFixed(2);
+}
+
+function ensurePortfolio(sym) {
+  if(!portfolio[sym]) portfolio[sym] = {shares:0, price:0};
+}
+
+// -------------------------
+// Fetch with Twelve Data
+async function fetchCandle(sym, range="6mo") {
+  const key = document.getElementById("twKey").value.trim();
+  if(!key){ alert("Enter Twelve Data API Key"); return null; }
+  const url = `https://api.twelvedata.com/time_series?symbol=${sym}&interval=1day&outputsize=180&apikey=${key}`;
+  const res = await fetch(url);
+  const d = await res.json();
+  if(d.status === "error"){ alert(d.message || "API error"); return null; }
+  return d;
+}
+
+async function loadStock(){
+  const sym = document.getElementById("symbol").value.toUpperCase();
+  ensurePortfolio(sym);
+  const data = await fetchCandle(sym);
+  if(!data) return;
+
+  let x = [], open = [], high = [], low = [], close = [];
+  data.values.reverse().forEach(pt => {
+    x.push(pt.datetime);
+    open.push(parseFloat(pt.open));
+    high.push(parseFloat(pt.high));
+    low.push(parseFloat(pt.low));
+    close.push(parseFloat(pt.close));
+  });
+
+  const lastP = close[close.length‑1];
+  portfolio[sym].price = lastP;
+
+  Plotly.newPlot('chart',[{
+    x:x, open:open, high:high, low:low, close:close,
+    type:'candlestick',
+    increasing:{line:{color:'#00ff88'}},
+    decreasing:{line:{color:'#ff4b4b'}}
+  }], {plot_bgcolor:document.body.style.backgroundColor, paper_bgcolor:document.body.style.backgroundColor});
+
+  updatePortfolio();
+}
+
+// -------------------------
+function buyStock(){
+  const sym = document.getElementById("symbol").value.toUpperCase();
+  ensurePortfolio(sym);
+  if(portfolio[sym].price <= 0){ alert("Load first"); return; }
+  const s = parseInt(document.getElementById("shares").value);
+  const cost = s * portfolio[sym].price;
+  if(cost > cash){ alert("Not enough cash"); return; }
+  cash -= cost;
+  portfolio[sym].shares += s;
+  updatePortfolio();
+}
+function sellStock(){
+  const sym = document.getElementById("symbol").value.toUpperCase();
+  ensurePortfolio(sym);
+  const s = parseInt(document.getElementById("shares").value);
+  if(portfolio[sym].shares < s){ alert("Not enough shares"); return; }
+  cash += s * portfolio[sym].price;
+  portfolio[sym].shares -= s;
+  updatePortfolio();
+}
+
+// -------------------------
+// Smart AI
+async function askAI() {
+  const key = document.getElementById("openaiKey").value.trim();
+  const q = document.getElementById("aiInput").value.trim();
+  if(!key||!q){ document.getElementById("aiResponse").innerText="Enter API key & question";return;}
+  document.getElementById("aiResponse").innerText="Thinking...";
+  const r = await fetch("https://api.openai.com/v1/chat/completions",{
+    method:"POST",
+    headers:{"Content-Type":"application/json","Authorization":`Bearer ${key}`},
+    body:JSON.stringify({
+      model:"gpt-4o-mini",
+      messages:[
+        {role:"system",content:"You are a helpful trading assistant."},
+        {role:"user",content:q}
+      ]
+    })
+  });
+  const j = await r.json();
+  document.getElementById("aiResponse").innerText = j.choices && j.choices[0].message.content ? j.choices[0].message.content : "Error getting response";
+}
+
+// -------------------------
+function changeBackground() {
+  const c = document.getElementById("bgSelect").value;
+  document.body.style.background = c;
+}
+
+// -------------------------
+// Simple metrics refresh
+setInterval(async ()=>{
+  const inds = {"^GSPC":"SP500","^IXIC":"NASDAQ","^DJI":"DOW","BTCUSD":"BTC","ETHUSD":"ETH"};
+  for(let s in inds){
+    const d = await fetchCandle(s, "1mo");
+    if(!d) continue;
+    const last = parseFloat(d.values[0].close);
+    document.getElementById(inds[s]).innerHTML = `${s}<br>$${last.toFixed(2)}`;
+  }
+},60000);
+
+</script>
+</body>
+</html>
